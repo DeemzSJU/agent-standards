@@ -1,0 +1,222 @@
+# Reusable tool configuration template merged into new repos by SKILL.md.
+# Optional archetype-specific blocks (async pytest, Pydantic mypy plugin,
+# PyTorch CUDA, supply-chain cooldown, import-linter, Bandit) are commented
+# out so this file stays valid TOML and never breaks minimal lib/cli repos.
+# Uncomment only the blocks matching the approved project archetype.
+
+# ---------------------------------------------------------------------------
+# uv (Python packaging, lockfiles, and dependency resolution)
+# ---------------------------------------------------------------------------
+[tool.uv]
+# Install the "dev" PEP 735 dependency group by default for local dev/tests.
+# Production images set UV_NO_DEV=1 so dev tools stay out of runtime layers.
+# Requires a matching [dependency-groups] dev = [...] section in pyproject.toml.
+default-groups = ["dev"]
+
+# Uncomment ONLY for non-packaged standalone scripts/services where building a
+# wheel for src/ is unnecessary:
+# package = false
+
+# Supply-chain cooldown (optional; syntax varies across uv versions — verify
+# with `uv --version`). Rejects newly published package releases to give the
+# ecosystem time to catch compromised uploads; relax temporarily for urgent
+# security patches:
+# exclude-newer = "YYYY-MM-DDT00:00:00Z"
+
+# --- PyTorch GPU / CUDA opt-in (uncomment for +gpu projects only) ---
+# Never run a bare `uv add torch`: default PyPI resolution can pull CPU-only
+# or mismatched runtime wheels. First run `nvidia-smi` and verify the highest
+# compatible <cuXXX> wheel tag from the official PyTorch installation selector.
+# Setting explicit = true scopes this index strictly to listed packages so no
+# other dependency can be hijacked from it (dependency-confusion protection).
+#
+# [[tool.uv.index]]
+# name = "pytorch-cuda"
+# url = "https://download.pytorch.org/whl/<cuXXX>"
+# explicit = true
+#
+# [tool.uv.sources]
+# torch = [{ index = "pytorch-cuda", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
+# torchvision = [{ index = "pytorch-cuda", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
+# torchaudio = [{ index = "pytorch-cuda", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
+
+# ---------------------------------------------------------------------------
+# Ruff (unified linter, import sorter, security subset, and formatter)
+# ---------------------------------------------------------------------------
+[tool.ruff]
+# Match the project's minimum runtime so syntax upgrades target Python 3.12+.
+target-version = "py312"
+# 100 chars fits descriptive names and strict type hints without excessive
+# wrapping (adjust to 88 if an existing repo follows Black's default).
+line-length = 100
+
+[tool.ruff.lint]
+# Curated rule set rather than "ALL" so Ruff upgrades do not introduce sudden
+# churn or conflicting style opinions.
+select = [
+    # Core correctness, imports, and modern Python 3.12+ idioms:
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes bugs (unused vars, undefined names)
+    "I",      # import sorting (replaces isort)
+    "UP",     # modern syntax upgrades (replaces pyupgrade)
+    "B",      # bugbear (likely bugs and mutable-default traps)
+    "SIM",    # simplify redundant logic
+    "C4",     # cleaner list/set/dict comprehensions
+    "PIE",    # misc correctness cleanups
+    "RET",    # cleaner return paths
+    "RUF",    # Ruff-specific correctness rules
+    "FURB",   # modern stdlib refurbishments
+    # Production robustness, async safety, security, and performance:
+    "ASYNC",  # catches blocking calls and misuse inside async def
+    "S",      # Bandit security rules (shell, pickle, hardcoded secrets, etc.)
+    "PERF",   # avoids slow Python patterns (loop allocations, linear checks)
+    "DTZ",    # enforces timezone-aware datetimes (bans naive utcnow())
+    "PTH",    # prefers pathlib.Path over legacy os.path calls
+    "BLE",    # flags blind `except Exception:` swallowing errors
+    "LOG",    # prevents logging API mistakes
+    "G",      # enforces lazy %s formatting in stdlib logging (saves work)
+    "T20",    # bans stray print() in production code (use logger / structlog)
+    "PT",     # pytest best practices
+    "ERA",    # flags commented-out dead code (keep explanatory prose as prose)
+    "ARG",    # flags unused function arguments
+    # Optional: uncomment "D" (and [tool.ruff.lint.pydocstyle] below) to
+    # enforce Google-style docstrings automatically on public modules/functions.
+    # "D",
+]
+
+# Disabled solely because they conflict with `ruff format` layout decisions
+# (per Ruff's formatter compatibility guidance). Do not disable S, ASYNC, or
+# DTZ globally to silence real findings.
+ignore = [
+    "COM812",  # trailing comma rule handled by formatter
+    "ISC001",  # implicit string concatenation handled by formatter
+]
+
+# Narrow, test-only relaxations — production code under src/ stays strict.
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",  # pytest uses `assert` for test expectations
+    "ARG",   # fixtures are often accepted for side effects rather than read
+    "S105",  # synthetic placeholder token strings in test fixtures
+    "S106",  # synthetic placeholder password arguments in test calls
+]
+# Uncomment for CLI entrypoints that intentionally write user output to stdout:
+# "src/*/cli.py" = ["T201"]
+
+# Uncomment if enabling "D" above:
+# [tool.ruff.lint.pydocstyle]
+# convention = "google"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+# Formats Python code snippets embedded inside docstrings so examples stay clean.
+docstring-code-format = true
+
+# ---------------------------------------------------------------------------
+# mypy (strict static type checking)
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+# Enables disallow_untyped_defs, warn_return_any, strict_equality, etc.
+strict = true
+# Check both application code and tests so test fakes match real signatures.
+files = ["src", "tests"]
+# Catch dead casts, stale `# type: ignore` comments, and unreachable branches.
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_unreachable = true
+# Extra checks for subtle logic bugs (verify availability on installed mypy).
+enable_error_code = [
+    "redundant-expr",
+    "truthy-bool",
+    "possibly-undefined",
+]
+
+# Opt-in Pydantic plugin (uncomment when pydantic is installed and versions
+# align with installed mypy — never assume plugin flags across major bumps):
+# plugins = ["pydantic.mypy"]
+#
+# [tool.pydantic-mypy]
+# init_forbid_extra = true
+# init_typed = true
+# warn_required_dynamic_aliases = true
+
+# Never set global `ignore_missing_imports = true`. For genuinely untyped
+# third-party packages, add a narrow override listing only those modules:
+# [[tool.mypy.overrides]]
+# module = ["some_untyped_lib.*"]
+# ignore_missing_imports = true  # reason: no stubs or py.typed published
+
+# ---------------------------------------------------------------------------
+# pytest (tiered markers, strict config, and optional async defaults)
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# -ra prints summary reasons for non-passing outcomes; --strict-markers fails
+# on typos in @pytest.mark.*; --strict-config fails on unknown ini options.
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+
+# Tiered markers let CI run fast checks first and isolate costly suites.
+markers = [
+    "unit: pure logic with zero network, DB, GPU, or repo-tree I/O",
+    "integration: real DB, Redis, queue, migration, or external adapter tests",
+    "contract: Pydantic/OpenAPI/event schema, fake-parity, and import boundaries",
+    "e2e: full request or workflow paths against an assembled app",
+    "eval: offline GenAI/LLM golden evaluation datasets (separate CI workflow)",
+    "load: latency, throughput, and concurrency benchmarks",
+    "gpu: requires CUDA hardware (explicit GPU runner only; no CPU fallback)",
+]
+
+# Uncomment ONLY when pytest-asyncio is installed (with --strict-config,
+# unknown options fail pytest in sync-only lib/cli repos). Setting loop scope
+# explicitly avoids fixture/event-loop mismatch errors across async tests
+# (verify option support on the installed pytest-asyncio version):
+# asyncio_mode = "auto"
+# asyncio_default_fixture_loop_scope = "function"
+
+# ---------------------------------------------------------------------------
+# coverage (branch coverage as a gap-finder, not a hollow 100%-line quota)
+# ---------------------------------------------------------------------------
+[tool.coverage.run]
+# Branch tracking catches untested if/else and early-return paths that plain
+# line coverage misses.
+branch = true
+source = ["src"]
+
+[tool.coverage.report]
+# Print exact uncovered lines/branches and hide already-100% files to keep
+# test output concise and easy to scan.
+show_missing = true
+skip_covered = true
+
+# Optional: set a floor scoped to critical modules in CI once baseline tests
+# exist (avoid forcing low-value smoke tests just to hit an arbitrary number).
+# fail_under = 80
+
+# ---------------------------------------------------------------------------
+# Optional: architecture import contracts (import-linter)
+# ---------------------------------------------------------------------------
+# Uncomment for api / worker / multi-module modular monoliths to enforce
+# layer boundaries automatically in CI (`uv run lint-imports`). Replace
+# `your_package` and module names with the project's actual package tree.
+#
+# [tool.importlinter]
+# root_package = "your_package"
+#
+# [[tool.importlinter.contracts]]
+# name = "Layered modular architecture"
+# type = "layers"
+# layers = [
+#     "your_package.api",
+#     "your_package.services",
+#     "your_package.repositories",
+#     "your_package.domain",
+# ]
+
+# ---------------------------------------------------------------------------
+# Optional: deeper AST security scanning (Bandit in CI alongside Ruff S)
+# ---------------------------------------------------------------------------
+# [tool.bandit]
+# exclude_dirs = ["tests"]
