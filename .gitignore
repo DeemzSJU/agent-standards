@@ -1,0 +1,14 @@
+# Agent proposal drafts (keep empty directory for sandbox bind-mounts)
+proposals-inbox/*
+!proposals-inbox/.gitkeep
+
+# Backups, editor, and OS noise
+*.bak
+*.swp
+*~
+.DS_Store
+
+# Local secrets / environment files
+.env
+.env.*
+!.env.example

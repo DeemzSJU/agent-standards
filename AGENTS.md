@@ -44,11 +44,11 @@ Run in order, fix every failure, and re-run until all pass:
 
 ## Improving these standards (only with approval)
 - Trigger a proposal only when a rule is outdated, missing coverage, ambiguous, less efficient than a better approach, or caused a false-positive load during the task:
-  1. Read `~/agent-standards/PROPOSALS.md` (`Highest archived ID`, `## Decision log`, and `## Entries`) to confirm the issue is not already `PENDING`, `PARKED`, or `REJECTED`, and compute the next sequential ID (`P<n>`).
+  1. Read `~/agent-standards/PROPOSALS.md` (`Highest archived ID`, `## Decision log`, and `## Entries`)—plus filenames in `~/agent-standards/proposals-inbox/` if present—to confirm the issue is not already `PENDING`, `PARKED`, or `REJECTED`. Do not assign a `P<n>` ID yet; use `P-DRAFT`.
   2. Verify every idea against the installed package or tool version (`uv pip show <package>` or `<tool> --version`) and official documentation—never propose from memory alone. If offline or unable to verify, explicitly mark `UNVERIFIED (<reason>)`.
-  3. Append a sanitized entry (no secrets, PII, internal URLs, or proprietary repo code) to the end of `~/agent-standards/PROPOSALS.md` under `## Entries` using `~~~markdown` fences and the file's template, and include a `Standards proposals` section in the final response. If outside-workspace writes are blocked, output the exact block to paste instead.
+  3. Write a sanitized draft file (no secrets, PII, internal URLs, or proprietary repo code) to `~/agent-standards/proposals-inbox/YYYY-MM-DDTHHMMZ-<short-topic>.md` using `~~~markdown` fences and the template in `PROPOSALS.md` (with ID `P-DRAFT` and status `PENDING`). Never edit `PROPOSALS.md` directly. Include a `Standards proposals` section in the final response naming the draft file; if writes to `proposals-inbox/` are blocked, output the exact block to paste instead.
 - Omit the `Standards proposals` section from the final response when no proposals are triggered.
-- Never modify `AGENTS.md`, `rules/`, or `skills/` on your own (only append `PENDING` entries to `PROPOSALS.md`). Act on a proposal only when the user replies in the same conversation:
+- Never modify `AGENTS.md`, `rules/`, `skills/`, or `PROPOSALS.md` on your own (only write `PENDING` `P-DRAFT` files into `~/agent-standards/proposals-inbox/`). Act on a proposal only when the user replies in the same conversation:
   - `approve P<n>`: apply that exact change (plus listed `Cross-file impact` updates if approved), update status to `ACCEPTED` with a 1-line `Decision` note, and do not commit.
   - `reject P<n>`: update status to `REJECTED` with a 1-line `Decision` note (and add a 1-line tombstone to `## Decision log` when archiving).
   - `park P<n>`: update status to `PARKED` with a 1-line `Decision` note.
