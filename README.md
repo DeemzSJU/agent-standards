@@ -8,7 +8,7 @@ This repository serves as a single source of truth for agent behavior across rep
 
 ## Key Design Principles
 
-- **Progressive disclosure over prompt bloat:** [`AGENTS.md`](AGENTS.md) stays compact (67 lines) and always active. Domain rules under [`rules/`](rules/) use `trigger: model_decision` metadata so agents load only the standards relevant to the current task.
+- **Progressive disclosure over prompt bloat:** [`AGENTS.md`](AGENTS.md) stays compact and always active. Domain rules under [`rules/`](rules/) use `trigger: model_decision` metadata so agents load only the standards relevant to the current task.
 - **Production-bound defaults:** Validate untrusted inputs at boundaries, fail closed on errors, bound every pool/payload/retry/timeout/budget, and avoid shipping dev defaults or debug modes.
 - **Architecture with clean boundaries:** Default to a **Modular Monolith** with **Ports and Adapters (Hexagonal)**, single-owner state, async-native I/O, and stateless horizontal scaling.
 - **Approval-gated evolution:** Agents never silently edit [`AGENTS.md`](AGENTS.md), [`rules/`](rules/), [`skills/`](skills/), or [`PROPOSALS.md`](PROPOSALS.md). Improvements are drafted in [`proposals-inbox/`](proposals-inbox/) and applied only after explicit human review.
@@ -29,15 +29,16 @@ agent-standards/
 ├── rules/                                 # On-demand engineering standards (loaded by task domain)
 │   ├── architecture.md                    # Modular monoliths, hexagonal boundaries, resilience, FinOps
 │   ├── database.md                        # Async SQLAlchemy 2.0, PostgreSQL, Alembic, pgvector/Qdrant
-│   ├── deployment.md                      # Multi-stage Docker/uv, container hardening, CI/CD, probes
-│   ├── fastapi.md                         # FastAPI 0.168+ factories, lifespan, ASGI security, SSE, httpx
-│   ├── llm-agents.md                      # Workflows vs. agents, KV-cache hygiene, RAG, evals, safety
+│   ├── deployment.md                      # Multi-stage Docker/uv, GPU layering, hardening, CI/CD, probes
+│   ├── fastapi.md                         # FastAPI 0.168+ factories, lifespan, ASGI security, CSP, SSE, httpx
+│   ├── git.md                             # Branching, commits, signing, lockfile conflicts, LFS, agent safety
+│   ├── llm-agents.md                      # Workflows vs. agents, KV-cache, RAG, evals, guardrails, rollout
 │   ├── observability.md                   # structlog, OpenTelemetry OTLP, metrics cardinality, SLOs
 │   ├── pydantic.md                        # Pydantic v2 trust boundaries, pydantic-settings, LLM schemas
 │   ├── python-core.md                     # Python 3.12+ typing, frozen dataclasses, async, docstrings
-│   ├── security.md                        # Auth/BOLA, SSRF, uploads, crypto, supply chain, DoW defense
-│   ├── testing.md                         # Tiered pytest suites, async/DB testing, Hypothesis, evals
-│   └── tooling.md                         # uv, PyTorch CUDA, Ruff, mypy, pytest/coverage, pre-commit, CI parity
+│   ├── security.md                        # Auth/BOLA, SSRF, uploads, crypto, supply chain, DoW, STRIDE-lite
+│   ├── testing.md                         # Tiered pytest suites, async/DB tests, Hypothesis, evals
+│   └── tooling.md                         # uv, bounds, uv.lock, PyTorch CUDA, Ruff, mypy, pytest, pre-commit
 └── skills/
     └── new-python-project/
         ├── SKILL.md                       # 5-step orchestrator for scaffolding Python 3.12+ repos
@@ -69,14 +70,15 @@ agent-standards/
 | [`architecture.md`](rules/architecture.md) | System design, ADRs, boundaries, scaling, latency, FinOps | Modular Monolith + Hexagonal `Protocol`/ACL ports, single-owner state, `import-linter`, sync vs. async boundaries (outbox/DLQ), ADR checklist, tenant isolation, single-layer retries, graceful `SIGTERM` drain. |
 | [`python-core.md`](rules/python-core.md) | Any Python code generation, review, or refactoring | Python 3.12+ (`PEP 695` generics/`type`), `mypy --strict` without `Any`, `@dataclass(slots=True, frozen=True, kw_only=True)`, `AppError` hierarchy, `ExitStack`/`AsyncExitStack`, `asyncio.TaskGroup`, `ProcessPoolExecutor`, `src/` layout, plain-language docstrings/comments. |
 | [`pydantic.md`](rules/pydantic.md) | Validation, settings, serialization, LLM structured output | Trust-boundary Pydantic v2 converted to internal dataclasses, `pydantic-settings>=2.16.4` (`_secrets_dir`, `lru_cache` `get_settings()`, `SecretStr`), shared `RequestSchema`/`ResponseSchema`, ReDoS-safe `rust-regex`, input bounds, `include_input=False` error redaction. |
-| [`fastapi.md`](rules/fastapi.md) | FastAPI apps, routes, middleware, SSE, `httpx`, runtime | Async-only ecosystem (`httpx`, `asyncpg`/`psycopg`, `redis.asyncio`, `anyio`), `create_app()` factory, `max_body_size`/`form_limits`, `AsyncExitStack` lifespan, `Annotated` `Depends` (`scope="function"`, `max_concurrency`), pure ASGI middleware in LIFO order, native OTel & `fastapi.sse`, RFC 9457 errors, `/health` & `/ready`. |
+| [`fastapi.md`](rules/fastapi.md) | FastAPI apps, routes, middleware, SSE, `httpx`, runtime | Async-only ecosystem (`httpx`, `asyncpg`/`psycopg`, `redis.asyncio`, `anyio`), `create_app()` factory, `max_body_size`/`form_limits`, `AsyncExitStack` lifespan, `Annotated` `Depends` (`scope="function"`, `max_concurrency`), pure ASGI middleware in LIFO order, CSP + baseline security headers, native OTel & `fastapi.sse`, RFC 9457 errors, `/health` & `/ready`. |
+| [`git.md`](rules/git.md) | Git branches, commits, PRs, tags, conflicts, agent safety | Short-lived branches & protected `main`, `CODEOWNERS`, Conventional Commits & signing, no `--no-verify` or destructive commands, `uv.lock` regeneration over manual merges, `.gitattributes`, LFS/object storage for large files, notebook output stripping, immutable SemVer tags. |
 | [`database.md`](rules/database.md) | SQL, SQLAlchemy 2.0, Alembic, pooling, vector DBs | Async drivers, `DeclarativeBase` + `MetaData(naming_convention=...)`, `expire_on_commit=False`, `lazy="raise"`, short transactions, PgBouncer settings (`statement_cache_size=0`), UUIDv7/identity PKs, `NUMERIC`/`TIMESTAMPTZ`, single-head expand-and-contract migrations, keyset pagination, least-privilege roles & PostgreSQL RLS, `pgvector`/Qdrant tenant pre-filtering. |
-| [`llm-agents.md`](rules/llm-agents.md) | Prompts, KV caching, routing, RAG, agents, evals | Deterministic workflows first, `Protocol` + ACL provider adapters, task-level cost/latency/token tracking, golden eval harnesses, Jinja2 `SandboxedEnvironment` + `StrictUndefined`, static-first KV-cache prompt ordering, zero-LLM fast paths & tiered routing, schema-constrained outputs, checkpoints/HITL/loop breakers, hybrid RAG, prompt-injection & MCP defenses. |
+| [`llm-agents.md`](rules/llm-agents.md) | Prompts, KV caching, routing, RAG, agents, evals, guardrails | Deterministic workflows first, `Protocol` + ACL adapters, task-level cost/latency/token tracking, golden & red-team evals, Jinja2 `SandboxedEnvironment`, static-first KV-cache ordering, tiered routing, schema-constrained outputs, checkpoints/HITL/loop breakers, layered fail-closed guardrails, snapshot pinning, shadow/canary rollouts, multi-window spend caps. |
 | [`observability.md`](rules/observability.md) | Logging, OpenTelemetry, metrics, redaction, alerting | Centralized `observability` setup at composition roots, vendor-neutral OTel + `structlog` via OTLP, `ProcessorFormatter` unifying stdlib + `structlog`, one wide canonical event per unit of work, W3C Trace Context, low-cardinality RED/USE metrics, centralized redaction & separate audit logs, probe exclusion, SLO burn-rate alerts. |
-| [`security.md`](rules/security.md) | Auth, sessions, crypto, files, SSRF, supply chain, DoW | Deny-by-default & BOLA/RLS checks, mass-assignment prevention, Argon2id & `hmac.compare_digest`, JWT `algorithms` pinning & OAuth PKCE, parameterized SQL & `subprocess(shell=False)`, `defusedxml`/upload magic-byte checks, dual-stack IPv4/IPv6 SSRF defense, `uv.lock` + `explicit = true` indexes + `safetensors`, edge rejection & agent tool sandboxing. |
-| [`deployment.md`](rules/deployment.md) | Docker, Compose, CI/CD, reverse proxies, scaling | Multi-stage `uv` Dockerfiles (`UV_LINK_MODE=copy`, `UV_NO_DEV=1`, `UV_COMPILE_BYTECODE=1`, digest pins), non-root `10001:10001`, `cap_drop: [ALL]`, read-only root FS, exec-form `CMD`, distinct startup/liveness/readiness probes, pre-deploy migrations, proxy header hygiene, SHA-pinned CI actions with OIDC, Trivy/Grype + SBOM + Cosign/SLSA. |
+| [`security.md`](rules/security.md) | Auth, sessions, crypto, files, SSRF, supply chain, DoW | Deny-by-default & BOLA/RLS, mass-assignment prevention, Argon2id & `hmac.compare_digest`, JWT reuse detection & webhook replay windows, OAuth PKCE, parameterized SQL, `subprocess(shell=False)`, uploads & dual-stack SSRF defense, `uv audit` SARIF & bot cooldowns, STRIDE-lite & egress allowlists, agent tool sandboxing. |
+| [`deployment.md`](rules/deployment.md) | Docker, Compose, CI/CD, reverse proxies, GPU layering | Multi-stage `uv` Dockerfiles (`UV_LINK_MODE=copy`, `UV_NO_DEV=1`, `UV_COMPILE_BYTECODE=1`, digest pins), separate/layered GPU ML base images (`--no-install-project`, `--inexact`), non-root `10001:10001`, `cap_drop: [ALL]`, `seccomp: RuntimeDefault`, read-only root FS, exec-form `CMD`, probes, pre-deploy migrations, SHA-pinned CI + OIDC, Trivy/Grype + time-boxed CVE SLA + SBOM + admission-verified Cosign/SLSA. |
 | [`testing.md`](rules/testing.md) | `pytest`, fixtures, async/DB tests, security, evals | 7 registered `pytest` tiers (`unit`, `integration`, `contract`, `e2e`, `eval`, `load`, `gpu`), mirrored `tests/` tree, zero `skip`/`xfail` suppression, `ASGITransport` + explicit lifespan + `respx`, savepoint rollback + real PostgreSQL integration, negative authz/BOLA/redaction tests, `Protocol` fakes + `Hypothesis`, zero-token unit LLM tests, `pytest-xdist` safety. |
-| [`tooling.md`](rules/tooling.md) | `uv`, PyTorch CUDA, Ruff, mypy, `pytest`/coverage, `pre-commit`, CI parity | `uv` project layout (`requires-python`, `.python-version`, `uv.lock`, `src/`), single/dual-target PyTorch CUDA routing (`explicit = true`), Ruff + `S` security rules, `mypy --strict`, `pytest` + branch coverage, SHA-pinned `pre-commit` with `uv run --no-sync`, and local/CI parity table. |
+| [`tooling.md`](rules/tooling.md) | `uv`, bounds, `uv.lock`, PyTorch CUDA, Ruff, mypy, `pytest`, `pre-commit` | App-vs-library dependency bounds, surgical `uv lock` & `--no-build`/`exclude-newer` hygiene, `uv audit --locked --output-format sarif`, single/dual-target PyTorch CUDA routing (`explicit = true`, lazy imports), Ruff + `S`, `mypy --strict`, `pytest` + branch coverage, SHA-pinned `pre-commit` with `uv run --no-sync`, local/CI parity table. |
 
 ---
 
@@ -84,10 +86,10 @@ agent-standards/
 
 For greenfield Python 3.12+ repositories (without an existing `pyproject.toml`), [`skills/new-python-project/SKILL.md`](skills/new-python-project/SKILL.md) orchestrates a 5-step scaffold:
 
-- **Step 0 — Safety & Confirmation:** Aborts if `pyproject.toml`, `src/`, or `.git` already contains code; confirms project name, base archetype (`lib`, `cli`, `api`, `worker`), optional modules (`+db`, `+redis`, `+llm`, `+gpu`, `+otel`, `+docker`, `+ci`), exact initial dependencies, and Python target in a single batch.
+- **Step 0 — Safety & Confirmation:** Aborts if `pyproject.toml`, `src/`, or `.git` already contains code; confirms project name, base archetype (`lib`, `cli`, `api`, `worker`), optional modules (`+db`, `+redis`, `+llm`, `+rag`, `+agents`, `+web`, `+gpu`, `+otel`, `+docker`, `+ci`), exact initial dependencies, and Python target in a single batch.
 - **Step 1 — Conditional Rule Loading:** Loads only the rule files matching the approved archetype and enabled modules.
 - **Step 2 — `uv` Initialization:** Initializes `uv init --app` or `--lib` with `src/` layout, merges [`pyproject-tools.toml`](skills/new-python-project/resources/pyproject-tools.toml), separates runtime `[project.dependencies]` from `[dependency-groups]` and `[project.optional-dependencies]`, configures CUDA wheels if `+gpu` is selected, and locks via `uv sync --locked`.
-- **Step 3 — Minimal Modular Layout:** Generates only the directories required by the chosen archetype (including `config.py`, `exceptions.py`, `types.py`, `observability.py`, `tests/{unit,contract,integration}`, `.env.example` at the root, `justfile`, `.pre-commit-config.yaml`, and optional `docs/adr/0001-initial-architecture.md`, `Dockerfile`, or CI workflows) with plain-language docstrings and config comments.
+- **Step 3 — Minimal Modular Layout:** Uses a composable full-stack template covering Python modular-monolith layers (`api/v1/`, `domain/`, `services/`, `repositories/`, `adapters/`, `workers/`), Agentic AI & RAG (`prompts/`, `agents/{graphs,tools,guardrails}/`, `rag/{ingest,indexing,retrieval}/`, `tests/eval/`), Next.js (`apps/web/`), Docker/infra (`infra/{docker,nginx,k8s}/`, `compose.yaml`), `.github/{CODEOWNERS,workflows/}`, `docs/{adr,runbooks}/`, and `alembic/`—scaffolding only approved modules with plain-language docstrings and config comments.
 - **Step 4 — Verification:** Runs the full quality gate plus conditional checks (`lint-imports`, CUDA availability, Docker build validation, single `alembic heads`).
 - **Step 5 — Structured Report:** Summarizes the archetype, loaded rules, quality-gate results, and any follow-up items.
 
@@ -96,9 +98,9 @@ For greenfield Python 3.12+ repositories (without an existing `pyproject.toml`),
 [`pyproject-tools.toml`](skills/new-python-project/resources/pyproject-tools.toml) provides a ready-to-merge baseline configuration covering:
 
 - **`uv`:** `default-groups = ["dev"]`, optional `package = false`, optional `exclude-newer` supply-chain cooldown, and commented PyTorch CUDA index/source blocks.
-- **Ruff:** `target-version = "py312"`, `line-length = 100`, curated correctness/async/security/logging/pytest rules (`ASYNC`, `S`, `PERF`, `DTZ`, `PTH`, `BLE`, `LOG`, `G`, `T20`, `PT`, `ERA`, `ARG`), formatter-safe ignores (`COM812`, `ISC001`), and narrow `tests/**` per-file ignores.
-- **mypy:** `strict = true` across `src` and `tests`, `warn_redundant_casts`, `warn_unused_ignores`, `warn_unreachable`, extra error codes (`redundant-expr`, `truthy-bool`, `possibly-undefined`), and optional Pydantic v2 plugin settings.
-- **pytest & Coverage:** `addopts = ["-ra", "--strict-markers", "--strict-config"]`, 7 registered suite markers, optional `pytest-asyncio` settings, and `branch = true` coverage reporting on `src`.
+- **Ruff:** `target-version = "py312"`, `line-length = 100`, `line-ending = "lf"`, curated correctness/async/security/logging/pytest rules (`N`, `ASYNC`, `S`, `PERF`, `DTZ`, `PTH`, `BLE`, `LOG`, `G`, `T20`, `PT`, `ERA`, `ARG`), `alembic/versions` excluded, `ignore = []`, and narrow `tests/**` per-file ignores.
+- **mypy:** `strict = true` across `src` and `tests` (`mypy_path = ["src"]`, `explicit_package_bases = true`), `disallow_any_unimported = true`, `show_error_codes = true`, `warn_redundant_casts`, `warn_unused_ignores`, `warn_unused_configs`, `warn_unreachable`, extra error codes (`ignore-without-code`, `redundant-expr`, `truthy-bool`, `possibly-undefined`), and optional Pydantic v2 plugin settings.
+- **pytest & Coverage:** `addopts = ["-ra", "--strict-markers", "--strict-config"]`, `filterwarnings = ["error"]`, 7 registered suite markers, optional `pytest-asyncio` settings, and `branch = true` coverage reporting on `src`.
 - **Optional Contracts & SAST:** Commented `import-linter` layered architecture contract and `bandit` exclusion config.
 
 ---
@@ -113,7 +115,7 @@ uv run ruff format
 uv run mypy                      # or `uv run mypy src tests` if paths are not set in pyproject.toml
 uv run pytest
 uv run ruff check --select S     # if `S` is not already enabled in pyproject.toml
-uv audit --locked                # fallback if unavailable: uv export -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt && rm -f /tmp/req.txt
+uv audit --locked                # fallback: uv export --frozen --no-emit-project -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt && rm -f /tmp/req.txt
 ```
 
 **Zero-suppression policy:** Checks may not be silenced via `# type: ignore`, `# noqa`, `skip`, `xfail`, `Any`, or loosened tool config. Any unavoidable suppression requires the narrowest rule code, an inline reason comment, and explicit mention in the final response.

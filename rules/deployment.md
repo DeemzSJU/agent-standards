@@ -13,10 +13,13 @@ description: 'Apply when creating or editing Dockerfiles, .dockerignore, Compose
   3. Copy application source and run the final `uv sync --locked --no-editable` (skip `--no-editable` / project install only when `package = false` is set for non-packaged apps).
 - Use BuildKit secret mounts (`--mount=type=secret`) when pulling from private registries—never bake tokens, credentials, or `.env` files into `ENV`, `ARG`, or image layers.
 - Exclude `.venv`, `.env*`, `.git`, `tests`, caches, docs, notebooks, and local artifacts via a strict `.dockerignore`.
-- Keep **GPU/CUDA inference images separate** from lean CPU API images: use runtime-only CUDA base images (not bloated `devel` images unless compiling kernels), match driver/runtime compatibility (`tooling.md`), and mount or pull large model weights from versioned object storage rather than baking gigabytes into image layers.
+- Keep **GPU/CUDA inference images separate** from lean CPU API images: use runtime-only CUDA base images (not bloated `devel` images unless compiling kernels), match driver/runtime compatibility (`tooling.md`), and mount or pull large checksum-verified model weights from versioned object storage rather than baking gigabytes into image layers or downloading at container startup.
+- **Layer heavy ML dependencies separately** so app deploys stay fast:
+  - In single-repo GPU builds, install heavy extras first (`uv sync --locked --no-dev --extra cuda --no-install-project`) before regular app deps and source so cached CUDA layers stay warm across code changes.
+  - For high-churn ML repos, publish a versioned internal **ML runtime base image** (CUDA runtime + locked heavy deps, rebuilt only when `gpu` lockfile deps change) and install lightweight app deps/code on top with `--inexact` (trade-off: rebuild the base image when removing heavy packages so stale libraries do not linger).
 
 ## Runtime hardening and filesystem hygiene
-- Create and run as an explicit non-root numeric UID/GID (for example `10001:10001`), drop all unnecessary Linux capabilities (`cap_drop: [ALL]`), enable `no-new-privileges`, and avoid `privileged: true` or mounting `/var/run/docker.sock` inside app containers.
+- Create and run as an explicit non-root numeric UID/GID (for example `10001:10001`), drop all unnecessary Linux capabilities (`cap_drop: [ALL]`), enable `no-new-privileges` and a default **seccomp profile** (`RuntimeDefault`), and avoid `privileged: true` or mounting `/var/run/docker.sock` inside app containers.
 - Prefer **read-only root filesystems** with explicit writable `tmpfs` mounts (for example `/tmp`), and redirect library caches (`HOME`, Hugging Face/Matplotlib/Numba cache paths) to writable mounts when dependencies write to disk.
 - Set `PYTHONUNBUFFERED=1` so structured JSON logs flush immediately to `stdout`/`stderr`, and `PYTHONDONTWRITEBYTECODE=1` alongside build-time bytecode compilation so runtime never tries to write `.pyc` files to read-only layers.
 - Never persist user uploads, session files, or production SQLite databases on container writable layers; store state in managed databases, Redis, or object storage (`architecture.md`).
@@ -31,7 +34,7 @@ description: 'Apply when creating or editing Dockerfiles, .dockerignore, Compose
   - **Readiness (`/ready`)** checking critical dependencies before routing traffic.
 - Validate required configuration and secrets at boot (`pydantic.md`) so missing or insecure production settings exit non-zero immediately rather than failing on the first user request.
 - Run **database migrations as a separate one-shot pre-deploy job**—never inside app container startup where multiple replicas race on DDL. Pair schema changes with expand-and-contract rollouts (`architecture.md`) so old and new replicas coexist safely during rolling deploys.
-- Define clear rollout strategies (rolling update with readiness gates, or canary/blue-green for high-risk changes) with automated rollback criteria tied to error rate, p95/p99 latency, and readiness failures.
+- Define clear rollout strategies (rolling update with readiness gates, or canary/blue-green for high-risk changes—plus shadow/canary rollouts for LLM prompt/model changes per `llm-agents.md`) with automated rollback criteria tied to error rate, p95/p99 latency, and readiness failures. Maintain an executable runbook for emergency secret rotation and feature-flag kill switches.
 
 ## Reverse proxy, TLS, and edge alignment
 - Terminate TLS at the edge proxy or load balancer using modern protocols (TLS 1.2/1.3) and HSTS, redirecting HTTP to HTTPS. Consider **same-origin reverse proxying** (routing web UI and `/api` behind one origin) to eliminate unnecessary CORS preflight latency and cross-site cookie complexity.
@@ -48,7 +51,7 @@ description: 'Apply when creating or editing Dockerfiles, .dockerignore, Compose
   - Set least-privilege workflow permissions (`contents: read` by default; grant write/OIDC scopes per job only).
   - Use short-lived **OIDC federation** for cloud/registry auth instead of long-lived static cloud keys.
   - Never run untrusted pull-request code with access to repository secrets (avoid unsafe `pull_request_target` checkouts).
-- Scan built container images in CI (for example Trivy or Grype), failing or gating on fixable critical/high vulnerabilities; generate and attach an **SBOM** and, for higher-assurance environments, sign images with provenance attestations (for example Cosign/SLSA) verified at deploy time.
+- Scan built container images in CI (for example Trivy or Grype), failing on fixable critical/high vulnerabilities (track unavoidable exceptions in a time-boxed file with owner and expiry—never permanent ignores); generate and attach an **SBOM** (for Python dependencies, `uv export --frozen --no-dev --format cyclonedx1.5` emits CycloneDX 1.5 natively from `uv.lock` on `uv 0.13.7+`; pair with container scanning for OS layers), sign images with provenance attestations (for example Cosign/SLSA), and **verify signatures at admission/deploy time**. Upload `uv audit --locked --output-format sarif` results when supported by the installed `uv` (`tooling.md`).
 
 ## Scalability and compute cost efficiency
 - On orchestrated platforms, run **one app process per container** and scale horizontally via replicas (`fastapi.md`); use multi-worker process counts only on dedicated VMs sized to RAM and DB pool limits.

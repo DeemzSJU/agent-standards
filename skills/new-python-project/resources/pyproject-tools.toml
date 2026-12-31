@@ -18,17 +18,33 @@ default-groups = ["dev"]
 # package = false
 
 # Supply-chain cooldown (optional; syntax varies across uv versions — verify
-# with `uv --version`). Rejects newly published package releases to give the
-# ecosystem time to catch compromised uploads; relax temporarily for urgent
-# security patches:
+# with `uv --version`). Rejects newly published releases so compromised uploads
+# can be caught; bypass only one urgent security patch via CLI:
+# `uv lock --exclude-newer-package <pkg>=<YYYY-MM-DD>`.
 # exclude-newer = "YYYY-MM-DDT00:00:00Z"
+#
+# Install-time OSV malware check (optional; verify support on installed `uv`
+# version before uncommenting; also settable per shell via UV_MALWARE_CHECK=1):
+# [tool.uv.audit]
+# malware-check = true
+#
+# Dependency bounds note (see rules/tooling.md):
+# - Deployed apps: lower bounds on direct deps + selective next-major upper
+#   bounds on framework/ORM/ABI-coupled packages (requires-python = ">=3.12,<3.13").
+# - Libraries: lower bounds only unless an incompatibility is proven.
+# - Use `--no-build` during lock/deploy where pure wheels are expected.
 
 # --- PyTorch GPU / CUDA opt-in (uncomment for +gpu projects only) ---
 # Never run a bare `uv add torch`: default PyPI resolution can pull CPU-only
 # or mismatched runtime wheels. First run `nvidia-smi` and verify the highest
 # compatible <cuXXX> wheel tag from the official PyTorch installation selector.
-# Setting explicit = true scopes this index strictly to listed packages so no
-# other dependency can be hijacked from it (dependency-confusion protection).
+# Keep torch/torchvision/torchaudio in [project.optional-dependencies] (`cuda`/
+# `cpu`)—never default [project.dependencies]—and layer them separately in
+# Docker (rules/deployment.md). Setting explicit = true scopes this index
+# strictly to listed packages (dependency-confusion protection).
+#
+# Optional dual-target conflict declaration (CPU CI + GPU prod):
+# conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]
 #
 # [[tool.uv.index]]
 # name = "pytorch-cuda"
@@ -49,6 +65,9 @@ target-version = "py312"
 # 100 chars fits descriptive names and strict type hints without excessive
 # wrapping (adjust to 88 if an existing repo follows Black's default).
 line-length = 100
+src = ["src", "tests"]
+# Keep applied Alembic migrations out of auto-formatting/lint churn.
+extend-exclude = [".venv", "build", "dist", "node_modules", "alembic/versions"]
 
 [tool.ruff.lint]
 # Curated rule set rather than "ALL" so Ruff upgrades do not introduce sudden
@@ -59,6 +78,7 @@ select = [
     "W",      # pycodestyle warnings
     "F",      # pyflakes bugs (unused vars, undefined names)
     "I",      # import sorting (replaces isort)
+    "N",      # pep8-naming conventions
     "UP",     # modern syntax upgrades (replaces pyupgrade)
     "B",      # bugbear (likely bugs and mutable-default traps)
     "SIM",    # simplify redundant logic
@@ -85,13 +105,9 @@ select = [
     # "D",
 ]
 
-# Disabled solely because they conflict with `ruff format` layout decisions
-# (per Ruff's formatter compatibility guidance). Do not disable S, ASYNC, or
-# DTZ globally to silence real findings.
-ignore = [
-    "COM812",  # trailing comma rule handled by formatter
-    "ISC001",  # implicit string concatenation handled by formatter
-]
+# Do not enable formatter-conflicting rules (COM812, ISC001). Because neither
+# is selected above, ignore stays empty (do not disable S, ASYNC, or DTZ).
+ignore = []
 
 # Narrow, test-only relaxations — production code under src/ stays strict.
 [tool.ruff.lint.per-file-ignores]
@@ -111,6 +127,7 @@ ignore = [
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+line-ending = "lf"
 # Formats Python code snippets embedded inside docstrings so examples stay clean.
 docstring-code-format = true
 
@@ -123,12 +140,19 @@ python_version = "3.12"
 strict = true
 # Check both application code and tests so test fakes match real signatures.
 files = ["src", "tests"]
-# Catch dead casts, stale `# type: ignore` comments, and unreachable branches.
+mypy_path = ["src"]
+explicit_package_bases = true
+# Catch dead casts, stale `# type: ignore` comments, unused configs, and
+# unreachable branches, and require error codes on any suppression.
 warn_redundant_casts = true
 warn_unused_ignores = true
+warn_unused_configs = true
 warn_unreachable = true
+disallow_any_unimported = true
+show_error_codes = true
 # Extra checks for subtle logic bugs (verify availability on installed mypy).
 enable_error_code = [
+    "ignore-without-code",
     "redundant-expr",
     "truthy-bool",
     "possibly-undefined",
@@ -157,6 +181,12 @@ testpaths = ["tests"]
 # -ra prints summary reasons for non-passing outcomes; --strict-markers fails
 # on typos in @pytest.mark.*; --strict-config fails on unknown ini options.
 addopts = ["-ra", "--strict-markers", "--strict-config"]
+# Treat warnings as errors; silence noisy third-party deprecations narrowly
+# with a reason and upstream issue link rather than disabling globally.
+filterwarnings = [
+    "error",
+    # "ignore:<msg>:DeprecationWarning:<third_party_pkg>", # reason: upstream #123
+]
 
 # Tiered markers let CI run fast checks first and isolate costly suites.
 markers = [

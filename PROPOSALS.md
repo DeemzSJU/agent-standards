@@ -40,3 +40,43 @@ Copy below into `## Entries` and replace `<n>` (this template does not count as 
 ---
 
 ## Entries
+
+## P1 · 2026-12-31 · rules/security.md · ACCEPTED
+- **Category:** `EFFICIENCY`
+- **Trigger:** Auditing supply-chain rules against `uv==0.13.7` and official Astral documentation (`docs.astral.sh`).
+- **Reason:** `rules/security.md` referenced only the environment variable `UV_MALWARE_CHECK=1`, which requires every developer and CI job to remember to export it. Official `uv` docs support declarative `[tool.uv.audit] malware-check = true` in `pyproject.toml`, enabling install-time OSV MAL checks automatically across local and CI syncs.
+- **Verified against:** `uv==0.13.7` · `https://docs.astral.sh/` (search-verified `UV_MALWARE_CHECK` and `[tool.uv.audit] malware-check = true`; verify support on the target host's `uv` minor version)
+- **Cross-file impact:** `skills/new-python-project/resources/pyproject-tools.toml` (optional commented `[tool.uv.audit]` block)
+
+**Current:**
+~~~markdown
+- Scope custom/private package indexes with `explicit = true` in `pyproject.toml` to prevent **dependency confusion** attacks. Consider dependency cooldowns and preview `UV_MALWARE_CHECK=1` (when supported by the installed `uv` version).
+~~~
+
+**Proposed:**
+~~~markdown
+- Scope custom/private package indexes with `explicit = true` in `pyproject.toml` to prevent **dependency confusion** attacks. Enable dependency cooldowns (`exclude-newer`) and install-time OSV malware checks via `[tool.uv.audit] malware-check = true` in `pyproject.toml` (or `UV_MALWARE_CHECK=1` per shell/CI run when supported by the installed `uv` version).
+~~~
+
+- **Decision:** `2026-12-31 · ACCEPTED · Promoted from proposals-inbox/ and applied to rules/security.md + pyproject-tools.toml.`
+
+---
+
+## P2 · 2026-12-31 · rules/deployment.md · ACCEPTED
+- **Category:** `EFFICIENCY`
+- **Trigger:** Running `uv export --help` on `uv==0.13.7` while auditing `rules/deployment.md` and `rules/tooling.md`.
+- **Reason:** `uv export` natively supports `--format cyclonedx1.5`, producing a CycloneDX 1.5 SBOM directly from `uv.lock` with zero extra Python SBOM packages (container OS layers still need Trivy/Grype/Syft).
+- **Verified against:** `uv==0.13.7` · `uv export --help` output: `--format <FORMAT> [possible values: requirements.txt, pylock.toml, cyclonedx1.5]`
+- **Cross-file impact:** `rules/tooling.md` (add SBOM export bullet under `Efficient uv.lock & supply-chain hygiene`)
+
+**Current:**
+~~~markdown
+- Scan built container images in CI (for example Trivy or Grype), failing on fixable critical/high vulnerabilities (track unavoidable exceptions in a time-boxed file with owner and expiry—never permanent ignores); generate and attach an **SBOM**, sign images with provenance attestations (for example Cosign/SLSA), and **verify signatures at admission/deploy time**. Upload `uv audit --locked --output-format sarif` results when supported by the installed `uv` (`tooling.md`).
+~~~
+
+**Proposed:**
+~~~markdown
+- Scan built container images in CI (for example Trivy or Grype), failing on fixable critical/high vulnerabilities (track unavoidable exceptions in a time-boxed file with owner and expiry—never permanent ignores); generate and attach an **SBOM** (for Python dependencies, `uv export --frozen --no-dev --format cyclonedx1.5` emits CycloneDX 1.5 natively from `uv.lock` on `uv 0.13.7+`; pair with container scanning for OS layers), sign images with provenance attestations (for example Cosign/SLSA), and **verify signatures at admission/deploy time**. Upload `uv audit --locked --output-format sarif` results when supported by the installed `uv` (`tooling.md`).
+~~~
+
+- **Decision:** `2026-12-31 · ACCEPTED · Promoted from proposals-inbox/ and applied to rules/deployment.md + rules/tooling.md.`

@@ -3,291 +3,92 @@ trigger: model_decision
 description: 'Apply when configuring or changing uv, pyproject.toml, uv.lock, Python versions, dependency groups/extras, PyTorch CUDA/GPU installations, Ruff, mypy, pytest/coverage config, pre-commit, secret scanning, dependency audits, or local/CI tooling.'
 ---
 
-# Python Tooling & Environment Standards (`tooling.md`)
+# Python tooling & environment standards (`tooling.md`)
 
-**Scope:** `uv` dependency/lockfile management, PyTorch CUDA/GPU wheel routing, `ruff`, `mypy`, `pytest`/coverage config, `pre-commit`, and CI check parity.
-**Boundary:** Test design/fixtures/mocking live in `testing.md`; Dockerfiles/CI workflows live in `deployment.md`; secrets, SSRF, and model-weight loading live in `security.md`.
+**Scope:** `uv`, lockfiles, dependency bounds, PyTorch CUDA routing, Ruff, `mypy`, `pytest`/coverage config, `pre-commit`, and CI parity.
+**Templates:** Copy full `[tool.ruff]`, `[tool.mypy]`, `[tool.pytest.ini_options]`, `[tool.coverage]`, and optional `[tool.importlinter]`/`[tool.bandit]` blocks from `skills/new-python-project/resources/pyproject-tools.toml` instead of duplicating them here.
+**Boundaries:** Test design/fakes live in `testing.md`; Docker/CI live in `deployment.md`; secrets/model weights live in `security.md`; Git workflow lives in `git.md`.
 
 ## Non-negotiables
-- Never loosen tool configs, disable rule groups globally, add blanket `# noqa` / `# type: ignore`, introduce `Any` to silence type checks, or add `skip` / `xfail` just to make a check pass. Any justified suppression uses the narrowest rule code plus a reason comment and is called out in the final response.
-- Never commit `.venv/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `.coverage`, or `.env`.
-- Always commit `uv.lock`. Never maintain a hand-edited `requirements.txt` alongside it; export only when an external consumer requires it.
-- Always treat existing repo conventions and applied database migrations as authoritative: never auto-format or rewrite already-applied migration files (`alembic/versions/`).
-- Ask before adding dependencies, changing `requires-python`, editing CI/pre-commit workflows, or modifying `pyproject.toml` tool gates in an existing repo.
+- Never loosen tool configs, disable rule groups globally, add blanket `# noqa` / `# type: ignore`, introduce `Any` to silence type checks, or add `skip` / `xfail` to make a check pass. Any justified suppression uses the narrowest rule code plus a reason comment and is noted in the final response.
+- Never commit `.venv/`, caches (`__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`), `.coverage`, or `.env`. Always commit `uv.lock` and `.python-version`; never maintain a hand-edited `requirements.txt` alongside `uv.lock`.
+- Treat existing repo conventions and applied migrations (`alembic/versions/`) as authoritative—never auto-format or rewrite applied migration files.
+- Ask before adding dependencies, changing `requires-python`, editing CI/`pre-commit` workflows, or modifying `pyproject.toml` tool gates in an existing repo.
 
 ---
 
-## 1. Python version, layout, and `uv`
+## 1. Python version, `uv`, bounds, and lockfile hygiene
 
-- Pin a single minor Python line per project in `.python-version` (`uv python pin 3.12`) and constrain `requires-python` to match:
-  - Deployed apps/services: `requires-python = ">=3.12,<3.13"` (prevents untested minor-version jumps).
-  - Reusable libraries: `requires-python = ">=3.12"` (with CI matrix testing supported minors).
-- Use `src/` layout so tests never accidentally import unbuilt root directories. Put dev tools in PEP 735 `[dependency-groups].dev` (`uv add --dev ...`), never in runtime `dependencies`.
-- Distinguish apps vs. packages explicitly:
-  - **Installable package / library:** declare `[build-system]` and install editable so imports match production.
-  - **App / service (`uv init --app`):** set `pythonpath = ["src"]` in pytest, `src = ["src", "tests"]` in Ruff, and `files = ["src", "tests"]` in mypy (or package it cleanly if Alembic/workers invoke modules across entrypoints).
-- Reproduce environments strictly:
-  - **Local sync:** `uv sync --locked`
-  - **Production / container build:** `uv sync --locked --no-dev` (plus `--no-editable` for packaged builds)
-  - **CI lockfile check:** `uv lock --check` (fails if `pyproject.toml` drifted from `uv.lock` without rewriting it)
-  - **Dependency exports (when required):** `uv export --frozen --no-dev --no-emit-project --format requirements-txt -o requirements.txt` (includes hashes by default unless disabled)
-- Keep tool versions consistent across local, pre-commit, and CI by executing via `uv run` rather than global installs or mismatched hook mirrors.
+- **Python pin:** commit `.python-version` (`uv python pin 3.12`) and match `requires-python`: `">=3.12,<3.13"` for deployed apps/services; `">=3.12"` for reusable libraries (with CI minor matrix).
+- **Layout & groups:** use `src/` layout. Runtime deps stay minimal in `[project.dependencies]`; dev tools go in PEP 735 `[dependency-groups].dev` (`uv add --dev ...`); heavy/optional stacks (`gpu`, `otel`, vendor SDKs) go in `[project.optional-dependencies]`. For `uv init --app`, set `pythonpath = ["src"]` in pytest, `src = ["src", "tests"]` in Ruff, and `files = ["src", "tests"]` in mypy (omit `pythonpath` when installed editable).
+- **Reproducible commands:**
+  - Local sync: `uv sync --locked`
+  - Prod/container build: `uv sync --locked --no-dev` (add `--no-editable` for packaged builds, `--no-default-groups` on lean CPU images)
+  - CI lock drift check: `uv lock --check`
+  - Export (only when an external consumer requires it): `uv export --frozen --no-dev --no-emit-project --format requirements.txt -o requirements.txt` (includes hashes unless `--no-hashes` is passed)
+- **Execute tools via `uv run`** so local, `pre-commit`, and CI share locked versions.
 
-### Baseline `[project]` & `[dependency-groups]`
-```toml
-[project]
-name = "service-name"
-version = "0.1.0"
-requires-python = ">=3.12,<3.13"
-dependencies = []
+### Dependency bounds (apps vs. libraries)
+- **Lower bounds (`>=X.Y.Z`) everywhere** on direct dependencies (including security floors such as `pydantic-settings>=2.16.4`). Deployments rely on `uv.lock` + `uv sync --locked`; `pyproject.toml` bounds govern upgrades.
+- **Deployed apps/services:** add selective next-major upper bounds (`>=X.Y,<(X+1).0`) on critical runtime, framework, ORM, serialization, and C/CUDA-ABI-coupled packages (`fastapi`, `pydantic`, `sqlalchemy`, `alembic`, `torch`, `torchvision`, `torchaudio`, `transformers`, `numpy`), plus `requires-python = ">=3.12,<3.13"`. Avoid blanket upper bounds on trivial packages to limit upgrade churn and delayed security fixes.
+- **Reusable libraries:** lower bounds only; add upper bounds strictly for proven incompatibilities with `# reason:`. Keep `torch`/`torchvision`/`torchaudio` aligned on compatible major/minor ranges (shared C++/CUDA ABIs).
 
-[dependency-groups]
-dev = [
-  "mypy",
-  "pre-commit",
-  "pytest",
-  "pytest-asyncio", # Omit if the project has no async tests
-  "pytest-cov",
-  "ruff",
-]
-```
-
-### Supply-chain hygiene
-- Keep dependency additions minimal and pin compatible lower/upper bounds for critical runtime/ABI packages only where breakage is documented; let `uv.lock` pin exact transitive versions and hashes.
-- Run vulnerability audits whenever dependencies or `uv.lock` change:
-  1. `uv audit --locked` *(verify flags via `uv audit --help` on the installed `uv` version)*
-  2. Fallback if `uv audit` is unavailable in the installed `uv`:
-     ```bash
-     uv export --frozen --no-dev --no-emit-project -o /tmp/audit-req.txt \
-       && uvx pip-audit -r /tmp/audit-req.txt \
-       && rm -f /tmp/audit-req.txt
-     ```
-- On high-assurance repos, consider setting `exclude-newer` in `[tool.uv]` to cool down newly published releases against account-takeover pushes (verify exact config syntax for the installed `uv --version` before enabling).
+### Efficient `uv.lock` & supply-chain hygiene
+- Never hand-edit `uv.lock` (`git.md`). Prefer surgical `uv lock --upgrade-package <pkg>` or `--upgrade-group <grp>` over full `uv lock -U`.
+- Use `--locked` in CI/deploys so drift fails immediately; reserve `--frozen` for pre-verified offline stages. Pass `--no-build` where pure wheels are expected (avoids slow/risky sdist builds).
+- Set `[tool.uv] environments` to restrict lock resolution to actual deploy platforms (faster solver, smaller lockfile); use `required-environments` only for platforms that must resolve wheel-only packages without sdists (such as PyTorch).
+- On high-assurance repos, enable `exclude-newer` (absolute RFC 3339 timestamp or rolling window like `"1 week"` / `"P7D"`) in `[tool.uv]`, bypassing cooldown *only* for one urgent security patch via `--exclude-newer-package <pkg>=<date>`.
+- **SBOM & vulnerability audit** (on every dependency/`uv.lock` change):
+  1. `uv audit --locked` *(verified on `uv 0.13.7`: supports `--output-format sarif|json|text`, `--no-dev`, `--no-extra`, `--only-group`; check `uv audit --help` on other versions)*.
+  2. Fallback if `uv audit` is unavailable: `uv export --frozen --no-emit-project -o /tmp/audit-req.txt && uvx pip-audit -r /tmp/audit-req.txt && rm -f /tmp/audit-req.txt` (add `--no-dev` for runtime-only audits).
+  3. Python SBOM (no extra tools): `uv export --frozen --no-dev --format cyclonedx1.5 -o sbom.cdx.json` *(verified on `uv 0.13.7`; pair with container scanner for OS layers)*.
 
 ---
 
 ## 2. PyTorch CUDA / GPU dependencies
 
-Never run a bare `uv add torch` without configuring wheel index routing—default PyPI wheels vary by platform (for example, Windows CPU-only vs. bundled Linux CUDA versions) and can silently install a CPU build or mismatch the host driver.
+Never run a bare `uv add torch`—default PyPI wheels can install CPU-only builds or mismatch host drivers.
 
-### Rules
-1. **Verify target driver first — never guess a CUDA tag from memory.** Inspect `nvidia-smi` (max CUDA version reported by the driver) on the target host/container and cross-check the current compatible wheel index URL on `pytorch.org`.
-2. **Always mark PyTorch indexes `explicit = true`.** This prevents `uv` from resolving unrelated packages against PyTorch's wheel index (dependency-confusion protection).
-3. **Route `torch`, `torchvision`, and `torchaudio` through the same index** so ABI versions match.
-4. **Separate host driver vs. wheel runtime:** containers require the NVIDIA Container Toolkit (`--gpus`) on the host; wheels do not install kernel drivers.
-5. **Check model loading separately:** weight deserialization safety (`weights_only=True`, `safetensors`) is governed by `security.md`.
+1. **Verify host driver first:** check `nvidia-smi` (max CUDA version) and cross-check compatible wheel URLs on `pytorch.org`; never guess `cuXXX`.
+2. **Scope index with `explicit = true`** (dependency-confusion defense) and route `torch`, `torchvision`, and `torchaudio` through the same index so ABIs match.
+3. **Host vs. wheel runtime:** containers require NVIDIA Container Toolkit (`--gpus`). Model loading safety (`safetensors`, `weights_only=True`) lives in `security.md`.
+4. **Isolate heavy ML deps:** keep `torch`/`torchvision`/`torchaudio`/`transformers` strictly in `[project.optional-dependencies]` (`cuda`/`cpu`), never default `[project.dependencies]`. Lean CPU services sync with `--no-default-groups`; GPU workers use layered/base images (`deployment.md`) and keep `import torch` lazy outside GPU entrypoints so CLI/health/migration startup stays fast.
 
-### Single-target GPU app pattern (replace `cuXXX` after checking `nvidia-smi` + `pytorch.org`)
 ```toml
+# Single-target GPU (replace `cuXXX` after checking nvidia-smi + pytorch.org)
 [[tool.uv.index]]
 name = "pytorch-cuXXX"
 url = "https://download.pytorch.org/whl/cuXXX"
 explicit = true
 
 [tool.uv.sources]
-torch = [
-  { index = "pytorch-cuXXX", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
-]
-torchvision = [
-  { index = "pytorch-cuXXX", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
-]
+torch = [{ index = "pytorch-cuXXX", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
+torchvision = [{ index = "pytorch-cuXXX", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
 ```
 
-### Dual-target pattern (CPU-only CI runners + GPU production hosts)
-Use mutually exclusive extras (`cpu` / `cuda`) so CI stays small and fast while GPU environments resolve CUDA wheels deterministically *(verify syntax against `uv --version` and Astral's PyTorch guide if using an older `uv`)*:
-```toml
-[project.optional-dependencies]
-cpu = ["torch>=2.0"]
-cuda = ["torch>=2.0"]
+For **dual-target (CPU CI + GPU prod)**, declare mutually exclusive extras (`cpu` / `cuda`) with `[tool.uv] conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]`, add an explicit `pytorch-cpu` index, map each extra in `[tool.uv.sources]`, and install with `uv sync --locked --extra cuda` or `--extra cpu`.
 
-[tool.uv]
-conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]
-
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cuXXX"
-url = "https://download.pytorch.org/whl/cuXXX"
-explicit = true
-
-[tool.uv.sources]
-torch = [
-  { index = "pytorch-cpu", extra = "cpu" },
-  { index = "pytorch-cuXXX", extra = "cuda" },
-]
-```
-Install explicitly with `uv sync --locked --extra cuda` (GPU) or `uv sync --locked --extra cpu` (CPU CI).
-
-### Post-install GPU verification (always run after installing or bumping PyTorch)
+**Post-install check:**
 ```bash
-uv run python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.version.cuda, 'available:', torch.cuda.is_available())"
-```
-If `torch.cuda.is_available()` is `False` on a GPU host, check driver version vs. `torch.version.cuda`, container `--gpus` flags, and whether a CPU wheel was pulled before changing code.
-
----
-
-## 3. Ruff (lint + format)
-
-- Select rule families **explicitly** instead of `select = ["ALL"]` so Ruff upgrades do not unexpectedly break CI with unrelated rules.
-- Keep `ruff format` as the single formatter (do not add Black, isort, or Flake8 alongside Ruff). Do not enable formatter-conflicting lint rules (such as `COM812` or `ISC001`).
-- Keep `S` (Bandit security checks) enabled in `select` so security checks run automatically during `ruff check`. Never ignore `S` globally; scope test-only exceptions via `per-file-ignores`.
-- **Migrations:** keep `alembic/versions` out of auto-formatting. For newly generated migrations, run `ruff check` on the specific new file before applying it; once applied, keep migration history immutable.
-- **Optional rule notes:**
-  - `D` (`pydocstyle` with `convention = "google"`): enable on greenfield repos to enforce Google-style docstrings; adopt incrementally on legacy repos.
-  - `TC` (`flake8-type-checking`): do **not** enable blindly on FastAPI/Pydantic/SQLAlchemy models that evaluate type annotations at runtime.
-
-```toml
-[tool.ruff]
-target-version = "py312"
-line-length = 100
-src = ["src", "tests"]
-extend-exclude = [".venv", "build", "dist", "node_modules", "alembic/versions"]
-
-[tool.ruff.format]
-quote-style = "double"
-indent-style = "space"
-line-ending = "lf"
-docstring-code-format = true
-
-[tool.ruff.lint]
-select = [
-  "E",     # pycodestyle errors (includes E501 line length)
-  "W",     # pycodestyle warnings
-  "F",     # pyflakes
-  "I",     # import sorting (isort)
-  "N",     # pep8-naming
-  "UP",    # pyupgrade
-  "B",     # flake8-bugbear
-  "C4",    # flake8-comprehensions
-  "SIM",   # flake8-simplify
-  "PIE",   # flake8-pie
-  "RET",   # flake8-return
-  "ARG",   # unused arguments
-  "DTZ",   # timezone-aware datetime usage
-  "PTH",   # prefer pathlib over os.path
-  "ASYNC", # blocking calls inside async functions
-  "S",     # security checks (flake8-bandit)
-  "T20",   # forbid stray print(); use structured logging
-  "LOG",   # logging misuse
-  "G",     # logging format strings
-  "PT",    # pytest style
-  "RUF",   # Ruff-specific rules
-]
-ignore = []
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = [
-  "S101", # assert is standard in pytest
-  "ARG",  # fixtures/stubs often leave args unused
-]
-"scripts/**/*.py" = [
-  "T20", # intentional CLI stdout
-]
-
-[tool.ruff.lint.isort]
-known-first-party = ["package_name"]
+uv run python -c "import torch; print(torch.__version__, 'cuda:', torch.version.cuda, 'avail:', torch.cuda.is_available())"
 ```
 
 ---
 
-## 4. `mypy` (static typing)
+## 3. Ruff, `mypy`, and `pytest`/coverage (summary — full TOML in `pyproject-tools.toml`)
 
-- Set `files = ["src", "tests"]` in `pyproject.toml` so plain `uv run mypy` checks both runtime code and tests consistently across local runs, hooks, and CI.
-- Enable `strict = true` and `ignore-without-code` so bare `# type: ignore` comments fail immediately.
-- Never set `ignore_missing_imports = true` globally; scope it to named untyped dependencies inside `[[tool.mypy.overrides]]`.
-- Add `"pydantic.mypy"` to `plugins` **only** when Pydantic is installed; add `"sqlalchemy.ext.mypy.plugin"` only if the repo relies on legacy ORM patterns (SQLAlchemy 2.x typed `Mapped[...]` generally works cleanly without a plugin).
-- On legacy repos, tighten incrementally per module via `[[tool.mypy.overrides]]` rather than turning `strict = false` globally.
-
-```toml
-[tool.mypy]
-python_version = "3.12"
-files = ["src", "tests"]
-mypy_path = ["src"]
-strict = true
-explicit_package_bases = true
-warn_unreachable = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_unused_configs = true
-disallow_any_unimported = true
-show_error_codes = true
-enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
-plugins = [] # Add "pydantic.mypy" only when Pydantic is a dependency
-
-# Optional — include only when "pydantic.mypy" is enabled:
-# [tool.pydantic-mypy]
-# init_forbid_extra = true
-# init_typed = true
-# warn_required_dynamic_aliases = true
-
-[[tool.mypy.overrides]]
-module = ["some_untyped_library.*"]
-ignore_missing_imports = true
-```
+- **Ruff (single linter + formatter):** `target-version = "py312"`, `line-length = 100`, `line-ending = "lf"`, `extend-exclude` including `alembic/versions`. Select rule families explicitly (never `select = ["ALL"]`), keep `S` enabled, set `ignore = []` (do not enable formatter-conflicting `COM812`/`ISC001`), scope test relaxations (`S101`, `ARG`, `S105`, `S106`) to `tests/**` only, and set `[tool.ruff.lint.isort] known-first-party = ["package_name"]`. Enable `D` (Google style) on greenfield repos; avoid enabling `TC` blindly on FastAPI/Pydantic/SQLAlchemy models evaluated at runtime.
+- **`mypy` (strict):** `python_version = "3.12"`, `strict = true`, `files = ["src", "tests"]`, `mypy_path = ["src"]`, `explicit_package_bases = true`, `warn_redundant_casts`, `warn_unused_ignores`, `warn_unused_configs`, `warn_unreachable`, `disallow_any_unimported = true`, `show_error_codes = true`, and `enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]`. Never set `ignore_missing_imports = true` globally—scope to named untyped modules in `[[tool.mypy.overrides]]`. Add `"pydantic.mypy"` only when Pydantic is installed.
+- **`pytest` & coverage:** `testpaths = ["tests"]`, `addopts = ["-ra", "--strict-markers", "--strict-config"]`, `filterwarnings = ["error"]` (narrow targeted ignores with `# reason: upstream #...`), and registered markers matching `testing.md` (`unit`, `integration`, `contract`, `e2e`, `eval`, `load`, `gpu`). Add `asyncio_mode = "auto"` and `asyncio_default_fixture_loop_scope = "function"` **only** when `pytest-asyncio` is installed (`--strict-config` rejects unknown options). Enable `branch = true` on `src` (target baseline `fail_under = 80` on mature repos).
+  - Fast loop: `uv run pytest -q -m "not e2e and not eval and not load and not gpu"`
+  - Coverage: `uv run pytest --cov --cov-report=term-missing`
 
 ---
 
-## 5. `pytest` & coverage
+## 4. `pre-commit`
 
-- Use `--strict-markers` and `--strict-config` to catch misspelled markers and stale config keys immediately.
-- Include `asyncio_mode` and `asyncio_default_fixture_loop_scope` **only** when `pytest-asyncio` is installed; otherwise `--strict-config` will reject them as unknown options.
-- Treat warnings as errors (`"error"`). Silence noisy third-party deprecations only with targeted entries specifying message regex, warning class, originating module, and an inline reason/issue link.
-- Keep unit tests fast and isolated (no live network, paid LLM APIs, or shared local DBs); mark heavier suites (`integration`, `contract`, `e2e`, `eval`, `load`, `gpu` per `testing.md`) so edit-loop checks stay rapid.
-- Enable branch coverage (`branch = true`) and adjust `fail_under` to fit repository maturity (baseline `80%`; raise for core domain/security paths rather than chasing `100%` on boilerplate).
-
-```toml
-[tool.pytest.ini_options]
-minversion = "8.0"
-testpaths = ["tests"]
-pythonpath = ["src"] # Omit if the package is installed editable in .venv
-asyncio_mode = "auto" # Requires pytest-asyncio
-asyncio_default_fixture_loop_scope = "function" # Requires pytest-asyncio
-addopts = [
-  "--strict-markers",
-  "--strict-config",
-  "-ra",
-]
-filterwarnings = [
-  "error",
-  # "ignore:<msg>:DeprecationWarning:<third_party_pkg>", # Reason: upstream #123
-]
-markers = [
-  "unit: pure logic with zero external network, DB, GPU, or shared state",
-  "integration: tests requiring DB, Redis, filesystem, or external adapters",
-  "contract: schema, fake-parity, and import-boundary tests",
-  "e2e: full request or workflow paths against an assembled app",
-  "eval: offline GenAI/LLM golden evaluation datasets",
-  "load: latency, throughput, and concurrency benchmarks",
-  "gpu: tests requiring a CUDA-capable GPU",
-]
-
-[tool.coverage.run]
-branch = true
-source = ["src"]
-omit = ["*/migrations/*", "*/__init__.py"]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = true
-fail_under = 80
-```
-
-Targeted test runs during iteration:
-- Fast loop: `uv run pytest -q -m "not e2e and not eval and not load and not gpu"`
-- Coverage check (CI / pre-release): `uv run pytest --cov --cov-report=term-missing`
-
----
-
-## 6. `pre-commit`
-
-- Pin every external hook repo to a **full 40-character commit SHA** (never a mutable branch or floating tag) to prevent supply-chain tampering. Look up real release SHAs before writing `.pre-commit-config.yaml` — never invent or guess SHAs.
-- Run `ruff` and `mypy` via `language: system` calling `uv run --no-sync` so hooks use the exact versions locked in `uv.lock` and see project dependencies/plugins (isolated `mirrors-mypy` environments routinely miss project plugins and installed deps).
-- Keep `pass_filenames: false` on `mypy` so signature changes catch broken callers outside the staged file list.
-- Keep commits fast: put `pytest` and `uv audit --locked` in `pre-push` or CI rather than `pre-commit`.
-- For check-only hooks (no auto-edits during commit), drop `--fix` and add `--check` to `ruff format`.
+- Pin external hook repos to full **40-character commit SHAs** (never mutable tags/branches); verify real SHAs before committing.
+- Run `ruff`/`mypy` via `language: system` calling `uv run --no-sync` (uses locked versions and sees project plugins; avoid isolated `mirrors-mypy`). Keep `pass_filenames: false` on `mypy`. Keep `pytest` and `uv audit` in `pre-push` or CI.
 
 ```yaml
 default_install_hook_types: [pre-commit]
@@ -321,14 +122,12 @@ repos:
         language: system
         types_or: [python, pyi]
         exclude: ^alembic/versions/
-
       - id: ruff-format
         name: ruff format
         entry: uv run --no-sync ruff format
         language: system
         types_or: [python, pyi]
         exclude: ^alembic/versions/
-
       - id: mypy
         name: mypy (strict)
         entry: uv run --no-sync mypy
@@ -337,30 +136,25 @@ repos:
         pass_filenames: false
 ```
 
-Enable once per clone with `uv run pre-commit install`. Run against the entire repo during initial setup with `uv run pre-commit run --all-files`.
+Enable with `uv run pre-commit install`; validate initially via `uv run pre-commit run --all-files`.
 
 ---
 
-## 7. Quality gate & CI parity commands
+## 5. Quality gate & CI parity (`AGENTS.md`)
 
-Matches the global `AGENTS.md` quality gate (CI swaps `--fix` / format write for non-mutating check flags). Report one status line per check in the final response, explicitly stating which check could not run and why if any step is skipped:
+Report one status line per check in the final response (stating which check could not run and why if skipped):
 
 | Step | Local (agent / dev) | CI (non-mutating, fail-fast) |
 | --- | --- | --- |
 | Lockfile | `uv sync --locked` | `uv lock --check && uv sync --locked` |
-| Lint + security (`S`) | `uv run ruff check --fix` *(run `--select S` explicitly if `S` is absent from `pyproject.toml`)* | `uv run ruff check` |
+| Lint + security (`S`) | `uv run ruff check --fix` *(add `--select S` if absent)* | `uv run ruff check` |
 | Format | `uv run ruff format` | `uv run ruff format --check` |
-| Types | `uv run mypy` *(or `uv run mypy src tests` if no mypy paths are set)* | `uv run mypy` |
+| Types | `uv run mypy` *(or `uv run mypy src tests`)* | `uv run mypy` |
 | Tests | `uv run pytest` | `uv run pytest --cov --cov-report=term-missing` |
 | Dep audit *(on lock changes)* | `uv audit --locked` *(or `pip-audit` fallback)* | `uv audit --locked` |
 
----
-
-## 8. Common anti-patterns to avoid
-- Mixing `pip install`, `conda`, or `poetry` into a `uv`-managed `.venv`.
-- Adding `ruff` `select = ["ALL"]` or blanket `ignore = ["S", "E501"]`.
-- Running `mirrors-mypy` in pre-commit without project dependencies/plugins.
-- Leaving `asyncio_mode` in `pyproject.toml` when `pytest-asyncio` is not installed (breaks `--strict-config`).
-- Guessing CUDA wheel tags (`cuXXX`) or pre-commit SHAs instead of reading `nvidia-smi` / official sources.
-- Reformatting already-applied Alembic migrations during unrelated PRs.
-- Putting `torch` in runtime `dependencies` without an explicit index when targeting GPU hosts.
+## 6. Anti-patterns to avoid
+- Mixing `pip`/`conda`/`poetry` into a `uv`-managed `.venv`.
+- `ruff` `select = ["ALL"]`, blanket `ignore = ["S", "E501"]`, or reformatting applied Alembic migrations.
+- `mirrors-mypy` in `pre-commit`, or leaving `asyncio_mode` configured without `pytest-asyncio`.
+- Guessing CUDA wheel tags (`cuXXX`) or commit SHAs (`<40-char-commit-sha>`), or putting `torch` in default runtime `dependencies` without an explicit index.

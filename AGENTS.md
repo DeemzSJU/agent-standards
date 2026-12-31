@@ -12,7 +12,8 @@ Compare each task against this index and read the full text of every matching fi
 - `~/agent-standards/rules/security.md` — Untrusted input, auth/permissions, secrets, crypto, files/paths, subprocesses, deserialization, SQL, outbound network/SSRF, supply chain,ML weights, Denial-of-Wallet or agent tools.
 - `~/agent-standards/rules/deployment.md` — Dockerfiles, Compose, CI/CD, packaging, reverse-proxy config, startup scripts, or production deployment manifests.
 - `~/agent-standards/rules/testing.md` — Unit/integration tests, fixtures, mocks, or coverage.
-- `~/agent-standards/rules/tooling.md` — `uv`, PyTorch CUDA/GPU dependencies, `ruff`, `mypy`, `pytest` config, or pre-commit setup.
+- `~/agent-standards/rules/tooling.md` — `uv`, `uv.lock`/dependency bounds, PyTorch CUDA/GPU dependencies, `ruff`, `mypy`, `pytest`/coverage config, or pre-commit setup.
+- `~/agent-standards/rules/git.md` — Git branches, commits, PRs, tags, signing, `.gitattributes`, `CODEOWNERS`, lockfile conflicts, or agent git operations.
 - `~/agent-standards/skills/new-python-project/SKILL.md` — Scaffolding a new Python repository from scratch.
 
 ## Rule selection
@@ -37,7 +38,7 @@ Run in order, fix every failure, and re-run until all pass:
 2. `uv run ruff format`
 3. `uv run mypy` (if `pyproject.toml` sets no mypy paths, use: `uv run mypy src tests`)
 4. `uv run pytest`
-5. Security checks: run `uv run ruff check --select S` (if `S` is not already enabled in `pyproject.toml`), and whenever dependencies or `uv.lock` change, run `uv audit --locked` (or `uv export -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt && rm -f /tmp/req.txt` if `uv audit` is unavailable in the installed `uv` version).
+5. Security checks: run `uv run ruff check --select S` (if `S` is not already enabled in `pyproject.toml`), and whenever dependencies or `uv.lock` change, run `uv audit --locked` (or `uv export --frozen --no-emit-project -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt && rm -f /tmp/req.txt` if `uv audit` is unavailable in the installed `uv` version; add `--no-dev` for runtime-only audits).
 - Never make a check pass by adding `# type: ignore`, `# noqa`, `skip`, `xfail`, or `Any`, or by loosening config. If a suppression is truly needed, use the narrowest rule code with a reason comment and mention it.
 - If a check cannot run, say which one and why.
 - Report one line per check in the final response.
